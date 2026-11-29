@@ -47,6 +47,20 @@ function collectReferencedFields(wizard) {
   return referenced;
 }
 
+// Cases à cocher référencées, avec la valeur visée ("pdfState") si précisée.
+function collectCheckboxRefs(wizard) {
+  const refs = [];
+  wizard.steps.forEach((s) =>
+    s.fields.forEach((f) => {
+      if (f.type === "single-choice" || f.type === "multi-choice") {
+        f.options.forEach((o) => o.pdf && refs.push({ name: o.pdf, state: o.pdfState || null }));
+      }
+    })
+  );
+  (wizard.fixedChecks || []).forEach((name) => refs.push({ name, state: null }));
+  return refs;
+}
+
 function fieldIsCheckboxRef(wizard, name) {
   const inOptions = wizard.steps.some((s) =>
     s.fields.some(
@@ -78,11 +92,31 @@ async function main() {
       (n) => allNames.has(n) && fieldIsCheckboxRef(wizard, n) && form.getField(n).constructor.name !== "PDFCheckBox"
     );
 
-    if (missing.length || wrongType.length) {
+    // Certaines "cases" du Cerfa regroupent plusieurs cases visibles sous un même
+    // nom, chacune avec sa propre valeur (ex: RSA1 = "/OUI" pour « A demandé le
+    // RSA », "/NON" pour « Bénéficie déjà du RSA »). Sans "pdfState", c'est la
+    // première valeur qui serait cochée, peut-être la mauvaise colonne.
+    const badStates = [];
+    collectCheckboxRefs(wizard).forEach(({ name, state }) => {
+      if (!allNames.has(name) || form.getField(name).constructor.name !== "PDFCheckBox") return;
+      const onValues = [
+        ...new Set(form.getCheckBox(name).acroField.getWidgets().map((w) => String(w.getOnValue()).replace(/^\//, ""))),
+      ];
+      if (state && !onValues.includes(state)) {
+        badStates.push(`${JSON.stringify(name)} : valeur "${state}" inexistante (valeurs possibles : ${onValues.join(", ")})`);
+      } else if (!state && onValues.length > 1) {
+        badStates.push(`${JSON.stringify(name)} : plusieurs valeurs possibles (${onValues.join(", ")}), préciser "pdfState"`);
+      }
+    });
+
+    if (missing.length || wrongType.length || badStates.length) {
       hasError = true;
-      console.error(`FAIL [${wizard.id}] ${missing.length} champ(s) manquant(s), ${wrongType.length} type(s) incorrect(s)`);
+      console.error(
+        `FAIL [${wizard.id}] ${missing.length} champ(s) manquant(s), ${wrongType.length} type(s) incorrect(s), ${badStates.length} case(s) ambiguë(s)`
+      );
       missing.forEach((m) => console.error(`  - manquant dans le PDF : ${JSON.stringify(m)}`));
       wrongType.forEach((m) => console.error(`  - type inattendu (pas une case à cocher) : ${JSON.stringify(m)}`));
+      badStates.forEach((m) => console.error(`  - case ambiguë : ${m}`));
     } else {
       console.log(`OK   [${wizard.id}] ${referenced.length} champs vérifiés contre ${wizard.cerfaFile}`);
     }

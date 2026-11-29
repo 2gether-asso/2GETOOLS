@@ -12,23 +12,24 @@ on:
 
 jobs:
   validate-cerfa-fields:
-    name: Champs des assistants Cerfa
+    name: Tests du site et champs des assistants Cerfa
     runs-on: ubuntu-latest
     if: github.event_name != 'schedule'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
-      - run: npm install --no-save pdf-lib
+          node-version: 22
+      - run: npm ci
       - run: npm run validate:cerfa
+      - run: npm test
 
   check-links:
     name: Liens officiels des démarches
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
       - run: npm run check:links

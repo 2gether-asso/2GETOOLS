@@ -19,16 +19,27 @@ Les démarches administratives, elles, sont définies directement dans le code
 d'annuaire, donc elles ne passent pas par le Sheet.
 
 Aucune réponse au questionnaire n'est enregistrée ni envoyée où que ce soit : tout se
-passe dans le navigateur de la personne, y compris la checklist des documents cochés et
-la progression en cours d'un assistant Cerfa (stockées en `localStorage`, jamais transmises).
+passe dans le navigateur de la personne. La checklist des documents cochés et la
+progression en cours d'un assistant Cerfa sont stockées en `localStorage` (jamais
+transmises) :
+
+- les réponses d'un assistant (identité, adresse, santé...) sont **effacées dès que le PDF
+  est généré** ;
+- un bouton « Effacer mes données sur cet appareil » (pied de page) vide tout ;
+- « Quitter rapidement » efface aussi ces données avant de quitter le site.
+
+La fréquentation est mesurée par une instance Umami de l'association
+(`u.2gether-asso.fr`) : pages vues et erreurs JavaScript, sans cookie ni donnée personnelle.
 
 Le site fonctionne comme une petite application installable (PWA) : une fois visité une
 première fois, il reste consultable hors-ligne (ressources déjà chargées, démarches,
-checklists, assistants Cerfa) grâce à un service worker (`sw.js`).
+checklists, assistants Cerfa) grâce à un service worker (`sw.js`). Il fonctionne en
+« réseau d'abord » : en ligne, les visiteurs reçoivent toujours la dernière version publiée
+(rien à faire à chaque mise en ligne) ; la copie en cache ne sert que hors-ligne.
 
 Une barre toujours visible en haut de page donne un accès rapide aux numéros d'urgence et
-un bouton "Quitter rapidement" (ou la touche <kbd>Échap</kbd>) qui quitte le site
-instantanément — pertinent vu les thématiques violences/harcèlement traitées par le site.
+un bouton "Quitter rapidement" (ou la touche <kbd>Échap</kbd>, sauf pendant la saisie dans
+un champ) qui quitte le site instantanément — pertinent vu les thématiques violences/harcèlement traitées par le site.
 
 ## Structure du projet
 
@@ -36,13 +47,17 @@ instantanément — pertinent vu les thématiques violences/harcèlement traité
 index.html                  page unique (accueil / quiz / résultats / ressources / démarches / assistant Cerfa)
 css/style.css                charte graphique (dégradé du logo 2GETHER)
 js/themes.js                 taxonomie des thématiques + questions du quiz (à éditer pour faire évoluer le quiz)
-js/demarches.js              démarches administratives + documents à préparer par démarche
+js/demarches.js              démarches administratives + documents à préparer + rappels de renouvellement
+js/soutien.js                lignes d'écoute (encart des résultats), contact Discord de l'asso, simulateur d'aides
+js/glossaire.js              lexique des mots de l'administration (mots cliquables dans les démarches)
+js/rappels.js                création des rappels d'agenda (.ics), entièrement dans le navigateur
 js/pdf-assistant.js          moteur générique du parcours simplifié → PDF Cerfa rempli (pdf-lib)
 js/mdph-form.js              parcours simplifié + mapping des champs du Cerfa MDPH (15692*01)
 js/logement-form.js          parcours simplifié + mapping du Cerfa Demande de logement social (14069*05)
-js/sante-solidaire-form.js   parcours simplifié + mapping du Cerfa Complémentaire santé solidaire (12504*13)
+js/sante-solidaire-form.js   parcours simplifié + mapping du Cerfa Complémentaire santé solidaire (12504*14)
 js/vendor/pdf-lib.min.js     librairie de remplissage de PDF, vendue en local (pas de build, pas de CDN)
-js/app.js                    chargement du CSV, matching, logique de navigation, checklist locale
+js/app.js                    chargement du CSV, matching, navigation par adresse (#/...), checklist locale
+tests/                       tests automatiques du site (navigateur simulé jsdom) — voir "Vérifications automatiques"
 assets/cerfa/                PDF officiels des Cerfa (téléchargés depuis formulaires.service-public.fr)
 assets/icons/                icônes carrées (favicon, PWA) générées depuis le logo
 assets/                      logo
@@ -66,7 +81,7 @@ Trois assistants sont disponibles aujourd'hui :
 |---|---|---|---|
 | Dossier MDPH | 15692*01 | 639 | `js/mdph-form.js` |
 | Demande de logement social | 14069*05 | 447 | `js/logement-form.js` |
-| Complémentaire santé solidaire | 12504*13 | 218 | `js/sante-solidaire-form.js` |
+| Complémentaire santé solidaire | 12504*14 | 232 | `js/sante-solidaire-form.js` |
 
 D'autres démarches du catalogue (RSA, ordonnance de protection, carte d'identité,
 inscription France Travail...) n'ont **pas** d'assistant : soit elles n'ont plus de Cerfa
@@ -101,7 +116,11 @@ nom du champ — voir `js/sante-solidaire-form.js` pour le détail.
    ne jamais deviner à partir du seul nom du champ.
 4. Créer un fichier `js/xxx-form.js` sur le modèle de `js/mdph-form.js`, en gardant la
    discipline du "cas simple" (ne pas essayer de couvrir tous les cas dès la première
-   version).
+   version). Pour un champ texte limité en longueur dans le PDF, renseigner `maxLength`
+   (et `numeric: true` pour des chiffres). Attention aux « cases » qui regroupent plusieurs
+   cases visibles sous un même nom (ex : `RSA1` = `/OUI` « A demandé le RSA » ou `/NON`
+   « Bénéficie déjà du RSA ») : préciser alors `pdfState` sur l'option, sinon c'est la
+   première valeur qui est cochée. `npm run validate:cerfa` signale ces cas.
 5. Enregistrer le wizard dans `WIZARD_REGISTRY` (`js/pdf-assistant.js`), ajouter
    `wizard: "xxx"` sur la démarche correspondante (`js/demarches.js`), et charger le nouveau
    script dans `index.html`.
@@ -112,17 +131,29 @@ nom du champ — voir `js/sante-solidaire-form.js` pour le détail.
 
 ## Vérifications automatiques (CI)
 
-Le site lui-même ne nécessite aucun build, mais deux scripts Node (dans `scripts/`)
-protègent contre deux risques réels : un mapping de champ Cerfa qui casse, ou un lien
-officiel qui pourrit avec le temps. Ils tournent via GitHub Actions
-(`.github/workflows/validate.yml`) à chaque push/PR et une fois par semaine, et sont
-lançables en local :
+Le site lui-même ne nécessite aucun build, mais des vérifications Node protègent contre
+les risques réels : un mapping de champ Cerfa qui casse, un lien officiel qui pourrit avec
+le temps, ou une régression du site. Elles tournent via GitHub Actions
+(`.github/workflows/validate.yml`) à chaque push/PR (les liens aussi une fois par semaine),
+et le déploiement est bloqué si les tests ou la validation Cerfa échouent. En local :
 
 ```bash
-npm install         # installe pdf-lib en devDependency, une seule fois
+npm install              # installe pdf-lib et jsdom en devDependencies, une seule fois
+npm test                 # tests du site (tests/*.test.js), ~30 secondes
 npm run validate:cerfa   # vérifie que chaque champ référencé existe dans le vrai PDF
-npm run check:links      # vérifie que les liens officiels des démarches répondent encore
+npm run check:links      # vérifie que les liens officiels (démarches, lignes d'écoute) répondent
 ```
+
+`npm test` charge le vrai `index.html` et les vrais scripts dans un navigateur simulé
+(jsdom), sans réseau : questionnaire, résultats, encart d'écoute, navigation et bouton
+Retour, Échap / « Quitter rapidement », effacement des données, lexique, partage,
+impression, rappels d'agenda, cohérence des données (`js/demarches.js`, `js/soutien.js`,
+`js/glossaire.js`), et **génération de bout en bout du PDF de chaque assistant Cerfa**,
+relu ensuite champ par champ. Après une modification de contenu, lancer `npm test` suffit
+à vérifier qu'aucune donnée n'est mal formée.
+
+`check:links` traite un code 401/403/429 comme un avertissement (certains sites officiels,
+comme visale.fr, bloquent les robots alors que la page existe) : à vérifier à la main.
 
 `check:links` a immédiatement trouvé un lien mort en conditions réelles la première fois
 qu'il a tourné (page ameli.fr réorganisée) — ce n'est pas une vérification théorique.
@@ -182,6 +213,32 @@ pas automatiquement dans les résultats du questionnaire.
 Pour ajouter/renommer une thématique ou changer les questions du quiz, tout se
 passe dans `js/themes.js` — aucune autre modification n'est nécessaire.
 
+## Adresses des écrans (liens à partager)
+
+Chaque écran a sa propre adresse, ce qui fait marcher le bouton Retour du navigateur et
+permet de partager un lien direct (sur Instagram, Discord, WhatsApp...) :
+
+| Adresse | Écran |
+|---|---|
+| `https://ressources.2gether-asso.fr/#/demarches/<id>` | une seule démarche (l'`id` est celui de `js/demarches.js`, ex. `garantie-visale`) |
+| `#/demarches` · `#/ressources` · `#/ecoute` · `#/mentions-legales` | listes, lignes d'écoute (« Parler ») et mentions légales |
+| `#/assistant/mdph` · `#/assistant/logement` · `#/assistant/sante-solidaire` | assistants Cerfa |
+
+Les réponses au questionnaire ne sont **jamais** mises dans l'adresse (elle reste dans
+l'historique du navigateur). Chaque fiche démarche a aussi un bouton « Partager ».
+
+## Lignes d'écoute, contact et lexique
+
+- `js/soutien.js` : les lignes d'écoute affichées en haut des résultats quand le
+  questionnaire fait ressortir un mal-être, des violences, du harcèlement, des questions
+  d'identité ou d'addiction ; le lien Discord utilisé partout pour « contacter un·e
+  référent·e » ; le simulateur d'aides officiel. **N'indiquer des horaires que s'ils sont
+  confirmés par le site officiel du service.**
+- `js/glossaire.js` : les termes expliqués au clic dans les démarches et listés dans le
+  « Lexique » en bas de la vue Démarches.
+- Mentions légales : directement dans `index.html` (section `view-legal`), reprises des
+  mentions du site principal de l'association.
+
 ## Ajouter/modifier une démarche administrative
 
 Tout se passe dans `js/demarches.js` — chaque entrée de `DEMARCHES` a :
@@ -189,7 +246,13 @@ Tout se passe dans `js/demarches.js` — chaque entrée de `DEMARCHES` a :
   apparaisse sous la bonne section dans les résultats du questionnaire ;
 - `documents` : la liste des pièces généralement demandées, qui devient la checklist ;
 - `officialLink` : le lien vers le formulaire/service officiel (toujours vérifier qu'il est à jour) ;
-- `tips` (optionnel) : un conseil pratique.
+- `tips` (optionnel) : un conseil pratique ;
+- `reminder` (optionnel) : propose un rappel d'agenda pour renouveler la démarche —
+  `{ inMonths: 11, startLabel, title, description }` (X mois après une date choisie par la
+  personne) ou `{ fixedDate: "03-01", title, description }` (prochaine date fixe, MM-JJ).
+
+⚠️ Ne pas changer l'`id` d'une démarche déjà publiée : il sert dans son adresse
+(`#/demarches/<id>`), les liens déjà partagés ne marcheraient plus.
 
 ⚠️ Le contenu (documents demandés, liens) est indicatif et a été rédigé sans expertise
 juridique — à faire relire par un membre de l'association qui connaît bien ces démarches
@@ -211,23 +274,17 @@ python -m http.server 8080
 
 ## Déploiement sur GitHub Pages
 
-1. Pousser le contenu de ce dépôt sur la branche `main` de GitHub.
-2. Dans **Settings → Pages**, choisir la branche `main` et le dossier `/ (root)`.
-3. Le site est disponible à `https://<utilisateur>.github.io/<nom-du-repo>/`.
+Le site est publié sur **https://ressources.2gether-asso.fr** (domaine personnalisé
+configuré dans **Settings → Pages**) par le workflow `.github/workflows/static.yml`, à
+chaque push sur `main` :
+
+1. `npm run validate:cerfa` doit passer : un mapping Cerfa cassé bloque la mise en ligne ;
+2. seuls les fichiers du site sont publiés (`index.html`, `404.html`, `manifest.json`,
+   `sw.js`, `robots.txt`, `sitemap.xml`, `css/`, `js/`, `assets/`) : pas les scripts, le
+   README ni `package.json`. **Un nouveau fichier à la racine doit être ajouté à la
+   commande `cp` du workflow** pour être publié.
 
 Aucune étape de build n'est nécessaire : les fichiers sont servis tels quels.
 
-### ⚠️ À remplacer avant publication
-
-Plusieurs éléments contiennent un texte `REMPLACER-PAR-...` en attendant l'URL réelle du
-site une fois déployé (impossible à connaître à l'avance) :
-
-- `sitemap.xml` : l'URL du site.
-- `index.html` (pied de page) : les deux liens vers le site principal / les réseaux sociaux
-  de 2GETHER.
-
-Optionnel mais recommandé pour un partage correct sur WhatsApp/Instagram/Facebook :
-- `index.html` (`<meta property="og:image">`) : actuellement une URL relative
-  (`assets/icons/icon-512.png`), certains lecteurs de réseaux sociaux veulent une URL
-  absolue — la remplacer par `https://<url-du-site>/assets/icons/icon-512.png` une fois
-  déployé.
+Si le domaine change, mettre à jour `sitemap.xml`, `robots.txt` et les balises
+`og:url` / `og:image` / `canonical` de `index.html`.

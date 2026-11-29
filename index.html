@@ -15,33 +15,51 @@
   <meta property="og:type" content="website" />
   <meta property="og:title" content="2GETHER — Trouve les ressources qui peuvent t'aider" />
   <meta property="og:description" content="Questionnaire pour trouver les ressources, structures d'aide et démarches administratives adaptées à ta situation." />
-  <meta property="og:image" content="assets/icons/icon-512.png" />
+  <meta property="og:url" content="https://ressources.2gether-asso.fr/" />
+  <meta property="og:image" content="https://ressources.2gether-asso.fr/assets/icons/icon-512.png" />
+  <link rel="canonical" href="https://ressources.2gether-asso.fr/" />
   <meta name="twitter:card" content="summary" />
 
   <link rel="stylesheet" href="css/style.css" />
   <script defer src="https://u.2gether-asso.fr/tw.js" data-website-id="ebf21e5e-a026-4f18-819d-4c3b1a3d4d67"></script>
 </head>
 <body>
+  <!-- En-tête visible uniquement à l'impression -->
+  <p class="print-only print-header">
+    2GETHER — ressources.2gether-asso.fr — imprimé le <span id="print-date"></span>.
+    Les informations sont indicatives : le site officiel de chaque démarche fait foi.
+  </p>
+
   <div class="safety-bar">
-    <p class="safety-numbers">
+    <!-- Version complète (grand écran) -->
+    <p class="safety-numbers safety-full">
       🆘 Urgence :
       <a href="tel:112">112</a> ·
       <a href="tel:3919">3919</a> (violences) ·
       <a href="tel:3114">3114</a> (suicide) ·
-      <a href="tel:119">119</a> (enfance en danger)
+      <a href="tel:119">119</a> (enfance en danger) ·
+      <a href="sms:114">114</a> (par SMS, si tu ne peux pas parler)
     </p>
-    <button type="button" id="quick-exit" class="quick-exit-btn" title="Quitte immédiatement ce site (touche Échap)">
-      Quitter rapidement ✕
+    <!-- Version courte (téléphone) : tient sur une ligne, les autres numéros sont sur la page Écoute -->
+    <p class="safety-numbers safety-short">
+      🆘 <a href="tel:112">112</a> ·
+      <a href="tel:3114">3114</a> ·
+      <a href="#/ecoute">autres numéros</a>
+    </p>
+    <button type="button" id="quick-exit" class="quick-exit-btn" title="Quitte immédiatement ce site et efface ce qu'il a enregistré sur cet appareil (touche Échap)">
+      Quitter <span class="quick-exit-long">rapidement</span> ✕
     </button>
   </div>
 
   <header class="site-header">
     <img class="logo" src="assets/logo-2gether.png" alt="2GETHER" />
     <p class="tagline">Des ressources pour t'aider à sortir de l'isolement</p>
-    <nav class="site-nav">
-      <button type="button" class="nav-btn active" data-view="view-intro">Accueil</button>
-      <button type="button" class="nav-btn" data-view="view-browse">Ressources</button>
-      <button type="button" class="nav-btn" data-view="view-demarches">Démarches</button>
+    <!-- Sur téléphone, ce menu devient une barre d'onglets fixée en bas de l'écran -->
+    <nav class="site-nav" aria-label="Navigation principale">
+      <button type="button" class="nav-btn active" data-view="view-intro" data-route="#/"><span class="nav-icon" aria-hidden="true">🏠</span><span class="nav-label">Accueil</span></button>
+      <button type="button" class="nav-btn" data-view="view-browse" data-route="#/ressources"><span class="nav-icon" aria-hidden="true">📚</span><span class="nav-label">Ressources</span></button>
+      <button type="button" class="nav-btn" data-view="view-demarches" data-route="#/demarches"><span class="nav-icon" aria-hidden="true">📋</span><span class="nav-label">Démarches</span></button>
+      <button type="button" class="nav-btn" data-view="view-ecoute" data-route="#/ecoute"><span class="nav-icon" aria-hidden="true">💬</span><span class="nav-label">Parler</span></button>
     </nav>
   </header>
 
@@ -56,15 +74,40 @@
 
     <!-- Accueil -->
     <section id="view-intro" class="view active">
-      <div class="card intro-card">
-        <h1>Salut 👋</h1>
-        <p>
-          Ce petit questionnaire t'aide à trouver rapidement les structures et ressources
-          qui peuvent répondre à ta situation. Ça prend 2 minutes, c'est anonyme et rien n'est enregistré.
-        </p>
-        <button id="start-quiz" class="btn btn-primary">Commencer le questionnaire</button>
-        <button id="go-browse-from-intro" class="btn btn-ghost">Parcourir toutes les ressources</button>
-        <button id="go-demarches-from-intro" class="btn btn-ghost">Démarches administratives</button>
+      <div class="intro">
+        <h1>Salut 👋 De quoi as-tu besoin ?</h1>
+        <p class="intro-reassure">Anonyme · Gratuit · Rien n'est enregistré</p>
+
+        <div class="home-tiles">
+          <button id="start-quiz" type="button" class="home-tile home-tile-primary">
+            <span class="home-tile-icon" aria-hidden="true">🧭</span>
+            <span class="home-tile-text">
+              <strong>Trouver de l'aide pour ma situation</strong>
+              <span>5 questions, 2 minutes : on te montre les structures et démarches utiles pour toi.</span>
+            </span>
+          </button>
+          <button type="button" class="home-tile" data-route="#/demarches">
+            <span class="home-tile-icon" aria-hidden="true">📋</span>
+            <span class="home-tile-text">
+              <strong>Préparer une démarche</strong>
+              <span>Logement, aides, santé, papiers… les documents à réunir et des formulaires pré-remplis.</span>
+            </span>
+          </button>
+          <button type="button" class="home-tile" data-route="#/ressources">
+            <span class="home-tile-icon" aria-hidden="true">📚</span>
+            <span class="home-tile-text">
+              <strong>Voir toutes les ressources</strong>
+              <span>Les associations et services repérés par 2GETHER.</span>
+            </span>
+          </button>
+          <button type="button" class="home-tile home-tile-support" data-route="#/ecoute">
+            <span class="home-tile-icon" aria-hidden="true">💬</span>
+            <span class="home-tile-text">
+              <strong>Parler à quelqu'un maintenant</strong>
+              <span>Des lignes d'écoute anonymes, par téléphone ou par tchat.</span>
+            </span>
+          </button>
+        </div>
       </div>
     </section>
 
@@ -80,7 +123,7 @@
           <button id="quiz-back" type="button" class="btn btn-ghost">Précédent</button>
           <button id="quiz-next" type="button" class="btn btn-primary">Suivant</button>
         </div>
-        <button type="button" class="btn btn-link back-to-intro">Annuler</button>
+        <button type="button" class="btn btn-link" data-route="#/">Annuler</button>
       </div>
     </section>
 
@@ -90,7 +133,8 @@
         <h1>Voici ce qui pourrait t'intéresser</h1>
         <div class="results-actions">
           <button id="retake-quiz" type="button" class="btn btn-ghost">Refaire le questionnaire</button>
-          <button id="go-browse-from-results" type="button" class="btn btn-ghost">Voir toutes les ressources</button>
+          <button type="button" class="btn btn-ghost" data-route="#/ressources">Voir toutes les ressources</button>
+          <button type="button" class="btn btn-ghost js-print-page">🖨️ Imprimer / enregistrer en PDF</button>
         </div>
       </div>
       <div id="results-content"></div>
@@ -100,7 +144,6 @@
     <section id="view-browse" class="view">
       <div class="results-header">
         <h1>Toutes les ressources</h1>
-        <button type="button" class="btn btn-ghost back-to-intro">← Retour à l'accueil</button>
       </div>
       <input id="browse-search" type="search" class="search-input" placeholder="Rechercher (nom, mot-clé...)" aria-label="Rechercher une ressource" />
       <div id="browse-filters" class="filters"></div>
@@ -111,16 +154,16 @@
     <section id="view-demarches" class="view">
       <div class="results-header">
         <h1>Démarches administratives</h1>
-        <button type="button" class="btn btn-ghost back-to-intro">← Retour à l'accueil</button>
       </div>
       <p class="hint">
-        Pour chaque démarche : les documents généralement demandés (coche-les au fur et à mesure que tu les
-        prépares) et un lien vers le formulaire officiel. À vérifier au cas par cas, le site officiel fait
-        toujours foi.
+        Ouvre une démarche pour voir les documents à préparer et le formulaire officiel.
+        Un mot souligné en pointillés ? Clique dessus pour avoir son explication.
       </p>
+      <div id="simulator-callout"></div>
       <input id="demarches-search" type="search" class="search-input" placeholder="Rechercher (nom de la démarche...)" aria-label="Rechercher une démarche" />
       <div id="demarches-filters" class="filters"></div>
       <div id="demarches-results"></div>
+      <div id="glossary-list"></div>
     </section>
 
     <!-- Assistant de remplissage de Cerfa -->
@@ -133,8 +176,8 @@
         </div>
         <p id="wizard-step-label" class="quiz-step"></p>
         <div id="wizard-error" class="banner banner-error" hidden>
-          Une erreur est survenue pendant la génération du PDF. Réessaie, et si ça persiste, remplis le PDF
-          officiel directement (lien plus haut).
+          Une erreur est survenue pendant la génération du PDF. Réessaie, et si ça persiste,
+          <a id="wizard-error-link" href="#" target="_blank" rel="noopener">remplis le formulaire officiel directement ↗</a>.
         </div>
         <div id="wizard-content"></div>
         <div class="quiz-nav">
@@ -144,17 +187,123 @@
         <button type="button" id="wizard-quit" class="btn btn-link">Quitter l'assistant</button>
       </div>
     </section>
+
+    <!-- Parler à quelqu'un (lignes d'écoute, accessibles sans le questionnaire) -->
+    <section id="view-ecoute" class="view">
+      <div class="results-header">
+        <h1>Parler à quelqu'un maintenant</h1>
+      </div>
+      <div class="emergency-card">
+        <p><strong>En danger immédiat ?</strong> Appelle le <a href="tel:112">112</a>, ou envoie un SMS au
+          <a href="sms:114">114</a> si tu ne peux pas parler.</p>
+      </div>
+      <p class="hint">
+        Ces lignes sont confidentielles et tenues par des personnes formées à l'écoute. Tu peux appeler ou
+        écrire même si tu ne sais pas trop quoi dire.
+      </p>
+      <div id="ecoute-content"></div>
+    </section>
+
+    <!-- Mentions légales et confidentialité -->
+    <section id="view-legal" class="view">
+      <div class="results-header">
+        <h1>Mentions légales et confidentialité</h1>
+      </div>
+      <article class="card legal-card">
+        <h2>Éditeur du site</h2>
+        <p>
+          Ce site (ressources.2gether-asso.fr) est édité par l'association <strong>2GETHER</strong>, association
+          loi 1901 déclarée au Journal Officiel le 30 décembre 2020, dont l'objet est notamment d'aider les jeunes à
+          sortir de l'isolement social.
+        </p>
+        <ul>
+          <li>Siège social : 18 allée des Sophoras, 34070 Montpellier</li>
+          <li>Numéro RNA : W343028588</li>
+          <li>Directeur de la publication : Quentin Helayel</li>
+          <li>Contact : <a class="js-asso-discord" href="https://discord.2gether-asso.fr" target="_blank" rel="noopener">Discord de l'association ↗</a>
+            ou via le <a href="https://www.2gether-asso.fr/legal" target="_blank" rel="noopener">site principal de 2GETHER ↗</a></li>
+        </ul>
+
+        <h2>Hébergement</h2>
+        <p>
+          Le site est hébergé par GitHub, Inc. (service GitHub Pages), 88 Colin P Kelly Jr St, San Francisco,
+          CA 94107, États-Unis — pages.github.com.
+        </p>
+
+        <h2>Tes données : ce que fait (et ne fait pas) le site</h2>
+        <ul>
+          <li>
+            <strong>Le questionnaire est anonyme</strong> : tes réponses restent dans ton navigateur, elles ne sont
+            jamais envoyées à l'association ni à personne d'autre, et elles disparaissent quand tu fermes la page.
+          </li>
+          <li>
+            <strong>Checklists et assistants Cerfa</strong> : ce que tu coches et ce que tu saisis dans un assistant
+            est gardé uniquement sur ton appareil (stockage local du navigateur), pour que tu puisses reprendre plus
+            tard. Les réponses d'un assistant sont effacées dès que ton PDF est généré. Le PDF est fabriqué sur ton
+            appareil : il n'est envoyé nulle part.
+          </li>
+          <li>
+            <strong>Tout effacer</strong> : le bouton « Effacer mes données sur cet appareil » (en bas de page) et le
+            bouton « Quitter rapidement » suppriment ces données locales.
+          </li>
+          <li>
+            <strong>Liste des ressources</strong> : elle est chargée depuis un tableau Google Sheets publié par
+            l'association. Comme pour tout site, Google reçoit alors la demande technique de ton navigateur (dont ton
+            adresse IP), mais aucune de tes réponses.
+          </li>
+          <li>
+            <strong>Mesure d'audience</strong> : l'association utilise un outil de statistiques qu'elle héberge
+            elle-même (Umami), sans cookie et sans donnée personnelle : pages vues, et erreurs techniques pour
+            corriger les bugs. Tes réponses au questionnaire n'y figurent jamais.
+          </li>
+          <li>
+            <strong>Rappels d'agenda</strong> : le fichier de rappel est créé sur ton appareil et ouvert par ton
+            application d'agenda ; il n'est envoyé nulle part.
+          </li>
+          <li>Le site n'utilise aucun cookie publicitaire ni traceur commercial.</li>
+        </ul>
+
+        <h2>Informations fournies</h2>
+        <p>
+          Les ressources et démarches présentées sont données à titre indicatif, pour t'orienter. Elles sont
+          vérifiées régulièrement par l'association, mais les règles peuvent changer : <strong>le site officiel de
+          chaque démarche fait toujours foi</strong>. Les assistants de remplissage pré-remplissent les formulaires
+          officiels (Cerfa) mais ne remplacent pas leur relecture ; 2GETHER n'est pas un organisme public et
+          n'instruit aucune demande. Les liens vers d'autres sites sont fournis pour te faciliter la vie :
+          l'association n'est pas responsable de leur contenu.
+        </p>
+
+        <h2>En cas d'urgence</h2>
+        <p>
+          Ce site et les référent·es de l'association ne sont pas un service d'urgence. En cas de danger immédiat,
+          appelle le <a href="tel:112">112</a> (ou le 15, le 17, le 18), ou envoie un SMS au <a href="sms:114">114</a>.
+        </p>
+      </article>
+    </section>
   </main>
 
   <footer class="site-footer">
-    <p>🔒 Ce questionnaire est anonyme : aucune réponse n'est enregistrée ni transmise, tout reste dans ton navigateur (y compris ta checklist de documents).</p>
+    <p>
+      🔒 Ce questionnaire est anonyme : tes réponses ne sont jamais transmises. Ta checklist de documents et ta
+      progression dans les assistants sont gardées uniquement sur cet appareil (les réponses d'un assistant sont
+      effacées dès que ton PDF est généré).
+      <button type="button" id="clear-data" class="btn-link-inline">Effacer mes données sur cet appareil</button>
+    </p>
+    <p class="footer-small">
+      Nous mesurons la fréquentation du site de façon anonyme (pages vues et erreurs techniques, sans cookie ni donnée personnelle).
+    </p>
     <p>
       Association 2GETHER — <span id="app-year"></span> —
-      <a href="https://www.2gether-asso.fr" target="_blank" rel="noopener">Notre site</a>
+      <a href="https://www.2gether-asso.fr" target="_blank" rel="noopener">Notre site</a> ·
+      <a class="js-asso-discord" href="https://discord.2gether-asso.fr" target="_blank" rel="noopener">Nous contacter (Discord)</a> ·
+      <a href="#/mentions-legales">Mentions légales et confidentialité</a>
     </p>
   </footer>
 
   <script src="js/themes.js"></script>
+  <script src="js/soutien.js"></script>
+  <script src="js/glossaire.js"></script>
+  <script src="js/rappels.js"></script>
   <script src="js/demarches.js"></script>
   <script src="js/mdph-form.js"></script>
   <script src="js/logement-form.js"></script>

@@ -1,17 +1,21 @@
 // Service worker : permet de consulter les ressources, démarches et checklists
-// hors-ligne après une première visite. Stratégie :
-// - fichiers du site (app shell, PDF Cerfa, pdf-lib) : cache d'abord, réseau en secours
-// - Google Sheet (CSV) : réseau d'abord (données à jour), cache en secours si hors-ligne
+// hors-ligne après une première visite.
 //
-// Pour publier une nouvelle version des fichiers mis en cache, incrémenter CACHE_NAME
-// (sinon les visiteurs garderont une version en cache jusqu'à expiration naturelle).
-const CACHE_NAME = "2gether-v1";
+// Stratégie "réseau d'abord" pour TOUT (fichiers du site et Google Sheet) : en
+// ligne, le visiteur a toujours la dernière version publiée ; la copie en cache
+// ne sert qu'en secours, hors-ligne. Plus besoin de penser à changer CACHE_NAME
+// à chaque mise en ligne pour que les mises à jour arrivent (le changer reste
+// utile pour forcer le re-téléchargement complet de l'app shell).
+const CACHE_NAME = "2gether-v3";
 
 const APP_SHELL = [
   "index.html",
   "css/style.css",
   "manifest.json",
   "js/themes.js",
+  "js/soutien.js",
+  "js/glossaire.js",
+  "js/rappels.js",
   "js/demarches.js",
   "js/mdph-form.js",
   "js/logement-form.js",
@@ -48,25 +52,34 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// Met en cache une copie de la réponse (si elle est valide) pour un usage hors-ligne.
+function networkFirst(request) {
+  return fetch(request)
+    .then((res) => {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+      }
+      return res;
+    })
+    .catch(() =>
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        // Navigation hors-ligne vers une URL jamais visitée : on sert l'accueil.
+        if (request.mode === "navigate") return caches.match("index.html");
+        return Response.error();
+      })
+    );
+}
+
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
+  const isSameOrigin = url.origin === self.location.origin;
+  const isGoogleSheet = url.hostname.endsWith("google.com") || url.hostname.endsWith("googleusercontent.com");
 
-  // Google Sheet : toujours essayer le réseau d'abord pour des données à jour,
-  // mais garder une copie pour un usage hors-ligne dégradé.
-  if (url.hostname.endsWith("google.com") || url.hostname.endsWith("googleusercontent.com")) {
-    event.respondWith(
-      fetch(event.request)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          return res;
-        })
-        .catch(() => caches.match(event.request))
-    );
-    return;
-  }
+  // Autres domaines (statistiques...) : laissés au navigateur, jamais mis en cache.
+  if (!isSameOrigin && !isGoogleSheet) return;
 
-  // Reste du site : cache d'abord (contenu statique versionné par CACHE_NAME).
-  event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request)));
+  event.respondWith(networkFirst(event.request));
 });

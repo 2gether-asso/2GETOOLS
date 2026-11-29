@@ -1,5 +1,5 @@
 /**
- * Assistant de remplissage — Cerfa n°12504*13 (Demande de Complémentaire
+ * Assistant de remplissage — Cerfa n°12504*14 (Demande de Complémentaire
  * santé solidaire / C2S).
  *
  * Portée volontairement limitée au "cas simple" : une personne seule qui
@@ -18,9 +18,9 @@
 const SANTE_SOLIDAIRE_WIZARD = {
   id: "sante-solidaire",
   cerfaFile: "assets/cerfa/cerfa-12504-css.pdf",
-  cerfaLabel: "Cerfa n°12504*13 — Complémentaire santé solidaire",
+  cerfaLabel: "Cerfa n°12504*14 — Complémentaire santé solidaire (C2S)",
   downloadName: "complementaire-sante-solidaire-pre-rempli.pdf",
-  title: "Assistant Complémentaire santé solidaire",
+  title: "Assistant Complémentaire santé solidaire (C2S)",
   intro:
     "Cet assistant remplit pour toi les parties essentielles du dossier pour une demande seul(e), en ton nom. " +
     "Les parties qui concernent un conjoint ou des personnes à charge resteront à compléter à la main sur le " +
@@ -32,8 +32,8 @@ const SANTE_SOLIDAIRE_WIZARD = {
       fields: [
         { id: "nom", label: "Nom(s) et prénom(s)", type: "text", required: true, pdf: "Vos noms et prénoms" },
         { id: "numSS", label: "Numéro de sécurité sociale (si tu en as un)", type: "text", pdf: "Votre n° SS a" },
-        { id: "cleSS", label: "Clé (2 derniers chiffres, optionnel)", type: "text", pdf: "clé a" },
-        { id: "numAllocataire", label: "Numéro de dossier CAF (si tu en as un)", type: "text", pdf: "Votre n° allocataire" },
+        { id: "cleSS", label: "Clé (2 derniers chiffres, optionnel)", type: "text", maxLength: 2, numeric: true, pdf: "clé a" },
+        { id: "numAllocataire", label: "Numéro de dossier CAF (si tu en as un)", type: "text", maxLength: 7, numeric: true, pdf: "Votre n° allocataire" },
         { id: "naissance", label: "Date de naissance", type: "date-combined", pdf: "Votre Date naissance" },
         {
           id: "nationalite",
@@ -52,7 +52,7 @@ const SANTE_SOLIDAIRE_WIZARD = {
       title: "Ton adresse",
       fields: [
         { id: "adresse", label: "Adresse", type: "text", required: true, pdf: "ADRESS" },
-        { id: "codePostal", label: "Code postal", type: "text", pdf: "CP" },
+        { id: "codePostal", label: "Code postal", type: "text", maxLength: 5, numeric: true, pdf: "CP" },
         { id: "commune", label: "Commune", type: "text", required: true, pdf: "Commune" },
       ],
     },
@@ -66,10 +66,14 @@ const SANTE_SOLIDAIRE_WIZARD = {
           label: "",
           type: "multi-choice",
           options: [
-            { value: "rsa", label: "Le RSA", pdf: "RSA1" },
+            // RSA1 regroupe deux cases : "/OUI" = « A demandé le RSA »,
+            // "/NON" = « Bénéficie déjà du RSA » (vérifié sur le PDF).
+            { value: "rsa", label: "Le RSA", pdf: "RSA1", pdfState: "NON" },
             { value: "aah", label: "L'AAH (allocation adulte handicapé)", pdf: "AAH1" },
             { value: "aspa", label: "L'ASPA ou l'ASV", pdf: "ASV1" },
             { value: "asi", label: "L'ASI (allocation supplémentaire d'invalidité)", pdf: "ASI1" },
+            { value: "ass", label: "L'ASS (allocation de solidarité spécifique, France Travail)", pdf: "ASS1" },
+            { value: "acej", label: "L'allocation du Contrat d'engagement jeune (CEJ)", pdf: "ACEJ1" },
           ],
         },
       ],
