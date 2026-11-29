@@ -207,6 +207,8 @@ const state = {
   loadError: null,
   quizAnswers: {}, // { questionId: Set(optionIndex) }
   currentQuestion: 0,
+  quizStarted: false,
+  quizDone: false,
   browseActiveThemes: new Set(),
   browseActivePublics: new Set(),
   browseActiveZones: new Set(),
@@ -214,6 +216,7 @@ const state = {
   browseSearch: "",
   demarchesActiveThemes: new Set(),
   demarchesSearch: "",
+  demarcheFocusId: null, // fiche ouverte via un lien direct #/demarches/<id>
   checklist: {}, // { demarcheId: { docIndex: true } }, persisté en localStorage
 };
 
@@ -438,8 +441,20 @@ function resourceCard(resource) {
   return el("article", { class: "resource-card" }, children);
 }
 
-function demarcheCard(demarche) {
+// Une même démarche peut apparaître plusieurs fois sur une page (résultats du
+// questionnaire : une fois par thématique liée) : chaque carte reçoit un
+// suffixe unique pour que les <label for> ciblent bien SA case à cocher.
+let demarcheCardCounter = 0;
+
+// expanded : fiche dépliée d'emblée (lien direct vers une démarche).
+function demarcheCard(demarche, { expanded = false } = {}) {
+  const cardUid = ++demarcheCardCounter;
   const children = [el("h3", {}, demarche.title)];
+  // Détails (formulaire, checklist, conseils, actions) : repliés par défaut pour
+  // que la liste reste lisible ; le résumé et la progression restent visibles.
+  const bodyId = `demarche-body-${demarche.id}-${cardUid}`;
+  const body = el("div", { class: "demarche-body", id: bodyId });
+  if (!expanded) body.hidden = true;
 
   const chipsWrap = el("div", { class: "chips" });
   demarche.themeIds.forEach((id) => {
@@ -448,28 +463,22 @@ function demarcheCard(demarche) {
   });
   if (chipsWrap.children.length) children.push(chipsWrap);
 
-  if (demarche.summary) children.push(el("p", { class: "meta" }, demarche.summary));
+  if (demarche.summary) children.push(el("p", { class: "meta" }, glossify(demarche.summary)));
 
-  const wizardConfig = WIZARD_REGISTRY[demarche.wizard];
-  if (wizardConfig) {
-    children.push(
+  if (WIZARD_REGISTRY[demarche.wizard]) {
+    chipsWrap.appendChild(el("span", { class: "chip chip-wizard" }, "✨ Formulaire pré-rempli"));
+    if (!children.includes(chipsWrap)) children.splice(1, 0, chipsWrap);
+    body.appendChild(
       el(
         "button",
-        {
-          type: "button",
-          class: "btn btn-primary wizard-cta",
-          onclick: () => {
-            startWizard(wizardConfig);
-            showView("view-cerfa-wizard");
-          },
-        },
+        { type: "button", class: "btn btn-primary wizard-cta", "data-route": `#/assistant/${demarche.wizard}` },
         "✨ Remplir mon dossier avec l'assistant"
       )
     );
   }
 
   if (demarche.officialLink) {
-    children.push(
+    body.appendChild(
       el(
         "a",
         { class: "btn btn-ghost official-link", href: demarche.officialLink.url, target: "_blank", rel: "noopener" },
@@ -499,23 +508,45 @@ function demarcheCard(demarche) {
     },
     "↺ Réinitialiser"
   );
+  const progressTrack = el("div", { class: "progress-track" }, progressFill);
   const updateProgress = () => {
     const count = countChecked(demarche);
     progressFill.style.width = total ? `${(count / total) * 100}%` : "0%";
-    progressLabel.textContent = `${count} / ${total} documents prêts`;
+    // Rien de coché : un simple « X documents à préparer », sans barre vide.
+    progressTrack.hidden = count === 0;
+    progressLabel.textContent =
+      count === 0 ? `📄 ${total} document${total > 1 ? "s" : ""} à préparer` : `${count} / ${total} documents prêts`;
     resetBtn.hidden = count === 0;
   };
   updateProgress();
   children.push(
     el("div", { class: "checklist-progress" }, [
-      el("div", { class: "progress-track" }, progressFill),
+      progressTrack,
       el("div", { class: "checklist-progress-row" }, [progressLabel, resetBtn]),
     ])
   );
 
+  const toggle = el(
+    "button",
+    {
+      type: "button",
+      class: "demarche-toggle",
+      "aria-expanded": String(expanded),
+      "aria-controls": bodyId,
+      onclick: () => {
+        body.hidden = !body.hidden;
+        toggle.setAttribute("aria-expanded", String(!body.hidden));
+        toggle.textContent = body.hidden ? "Voir les documents et le formulaire ▾" : "Masquer le détail ▴";
+      },
+    },
+    expanded ? "Masquer le détail ▴" : "Voir les documents et le formulaire ▾"
+  );
+  children.push(toggle);
+  children.push(body);
+
   const list = el("ul", { class: "checklist" });
   demarche.documents.forEach((doc, i) => {
-    const checkboxId = `check-${demarche.id}-${i}`;
+    const checkboxId = `check-${demarche.id}-${cardUid}-${i}`;
     const checkbox = el("input", { type: "checkbox", id: checkboxId });
     checkbox.checked = isDocChecked(demarche.id, i);
     const label = el("label", { for: checkboxId }, doc);
@@ -527,19 +558,416 @@ function demarcheCard(demarche) {
     });
     list.appendChild(li);
   });
-  children.push(list);
+  body.appendChild(el("p", { class: "checklist-title" }, "📄 Documents à préparer (coche-les au fur et à mesure) :"));
+  body.appendChild(list);
 
-  if (demarche.tips) children.push(el("p", { class: "tips" }, `💡 ${demarche.tips}`));
+  if (demarche.tips) body.appendChild(el("p", { class: "tips" }, ["💡 ", ...glossify(demarche.tips)]));
 
-  return el("article", { class: "resource-card demarche-card" }, children);
+  const card = el("article", { class: "resource-card demarche-card", "data-demarche-id": demarche.id }, children);
+  body.appendChild(demarcheActions(demarche, card));
+  return card;
+}
+
+// ---------- Actions d'une fiche démarche : partager, imprimer, rappel ----------
+function demarcheUrl(id) {
+  return `${location.origin}${location.pathname}#/demarches/${encodeURIComponent(id)}`;
+}
+
+function demarcheActions(demarche, card) {
+  const feedback = el("p", { class: "card-actions-feedback", role: "status" });
+  const row = el("div", { class: "card-actions" });
+
+  row.appendChild(
+    el(
+      "button",
+      {
+        type: "button",
+        class: "btn-chip",
+        onclick: async () => {
+          const url = demarcheUrl(demarche.id);
+          try {
+            if (navigator.share) {
+              await navigator.share({ title: demarche.title, url });
+              return;
+            }
+            await navigator.clipboard.writeText(url);
+            feedback.textContent = "Lien copié ! Tu peux le coller dans un message.";
+          } catch (err) {
+            if (err && err.name === "AbortError") return; // partage annulé par la personne
+            window.prompt("Copie ce lien :", url);
+          }
+        },
+      },
+      "🔗 Partager"
+    )
+  );
+  row.appendChild(el("button", { type: "button", class: "btn-chip", onclick: () => printElement(card) }, "🖨️ Imprimer la checklist"));
+  if (demarche.reminder) reminderControls(demarche, feedback).forEach((n) => row.appendChild(n));
+
+  return el("div", { class: "card-actions-wrap" }, [row, feedback]);
+}
+
+let reminderUid = 0;
+
+function toInputDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function reminderControls(demarche, feedback) {
+  const r = demarche.reminder;
+  const url = demarcheUrl(demarche.id);
+  const create = (start) => {
+    const date = reminderDate(r, start);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (date < today) {
+      feedback.textContent = "Avec cette date, le moment de renouveler est déjà passé : fais la démarche dès maintenant !";
+      return false;
+    }
+    downloadIcs(
+      `rappel-${demarche.id}.ics`,
+      buildIcs({ title: r.title, description: `${r.description}\n\n${url}`, date, url, uid: `${demarche.id}-${toInputDate(date)}` })
+    );
+    const label = date.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+    feedback.textContent = `Rappel prévu le ${label} : ouvre le fichier téléchargé pour l'ajouter à ton agenda.`;
+    return true;
+  };
+
+  if (r.fixedDate) {
+    return [el("button", { type: "button", class: "btn-chip", onclick: () => create(new Date()) }, "📅 Me le rappeler")];
+  }
+
+  const formId = `reminder-${demarche.id}-${++reminderUid}`;
+  const input = el("input", { type: "date", id: `${formId}-date`, class: "reminder-date" });
+  input.value = toInputDate(new Date());
+  const form = el("div", { class: "reminder-form", id: formId, hidden: "" }, [
+    el("label", { for: `${formId}-date` }, r.startLabel || "Date de départ"),
+    input,
+    el(
+      "button",
+      {
+        type: "button",
+        class: "btn btn-primary btn-small",
+        onclick: () => {
+          const start = input.value ? new Date(`${input.value}T12:00:00`) : new Date();
+          if (create(start)) {
+            form.hidden = true;
+            toggle.setAttribute("aria-expanded", "false");
+          }
+        },
+      },
+      "Créer le rappel"
+    ),
+    el("p", { class: "hint" }, "Le rappel est créé sur ton appareil et s'ouvre dans ton agenda : rien n'est envoyé."),
+  ]);
+  const toggle = el(
+    "button",
+    {
+      type: "button",
+      class: "btn-chip",
+      "aria-expanded": "false",
+      "aria-controls": formId,
+      onclick: () => {
+        form.hidden = !form.hidden;
+        toggle.setAttribute("aria-expanded", String(!form.hidden));
+      },
+    },
+    "📅 Me rappeler de renouveler"
+  );
+  return [toggle, form];
+}
+
+// Imprime une seule carte (checklist d'une démarche) au lieu de toute la page.
+function printElement(node) {
+  document.body.classList.add("print-one");
+  node.classList.add("print-target");
+  const cleanup = () => {
+    document.body.classList.remove("print-one");
+    node.classList.remove("print-target");
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
+  window.print();
+}
+
+// ---------- Lexique : mots de l'administration cliquables ----------
+let glossaryUid = 0;
+const GLOSSARY_REGEX = (() => {
+  if (typeof GLOSSARY === "undefined" || !GLOSSARY.length) return null;
+  const forms = GLOSSARY.flatMap((g) => g.match).sort((a, b) => b.length - a.length);
+  const escaped = forms.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`(^|[^\\p{L}\\p{N}])(${escaped.join("|")})(?![\\p{L}\\p{N}])`, "gu");
+})();
+
+function glossaryTerm(form, entry) {
+  const id = `gloss-${++glossaryUid}`;
+  const def = el("span", { class: "gloss-def", id, role: "note", hidden: "" }, `${entry.term} : ${entry.definition}`);
+  const btn = el(
+    "button",
+    {
+      type: "button",
+      class: "gloss-term",
+      "aria-expanded": "false",
+      "aria-controls": id,
+      title: "Voir la définition",
+      onclick: () => {
+        const open = def.hidden;
+        def.hidden = !open;
+        btn.setAttribute("aria-expanded", String(open));
+      },
+    },
+    form
+  );
+  return [btn, def];
+}
+
+// Découpe un texte en nœuds, en rendant cliquable la 1re occurrence de chaque
+// terme du lexique (une explication par terme et par bloc suffit).
+function glossify(text) {
+  if (!GLOSSARY_REGEX || !text) return [document.createTextNode(text || "")];
+  const nodes = [];
+  const seen = new Set();
+  let last = 0;
+  let m;
+  GLOSSARY_REGEX.lastIndex = 0;
+  while ((m = GLOSSARY_REGEX.exec(text))) {
+    const start = m.index + m[1].length;
+    const form = m[2];
+    const entry = GLOSSARY.find((g) => g.match.includes(form));
+    if (!entry || seen.has(entry.term)) continue;
+    seen.add(entry.term);
+    if (start > last) nodes.push(document.createTextNode(text.slice(last, start)));
+    nodes.push(...glossaryTerm(form, entry));
+    last = start + form.length;
+  }
+  if (last < text.length) nodes.push(document.createTextNode(text.slice(last)));
+  return nodes;
+}
+
+function renderGlossaryList() {
+  const wrap = document.getElementById("glossary-list");
+  if (!wrap || wrap.childElementCount || typeof GLOSSARY === "undefined") return;
+  const dl = el("dl", { class: "glossary-dl" });
+  [...GLOSSARY]
+    .sort((a, b) => a.term.localeCompare(b.term, "fr"))
+    .forEach((g) => {
+      dl.appendChild(el("dt", {}, g.term));
+      dl.appendChild(el("dd", {}, g.definition));
+    });
+  wrap.appendChild(
+    el("details", { class: "glossary" }, [el("summary", {}, "📖 Lexique : les mots de l'administration expliqués"), dl])
+  );
+}
+
+// ---------- Encarts : simulateur d'aides, lignes d'écoute, contact 2GETHER ----------
+function simulatorCallout() {
+  if (typeof AIDES_SIMULATOR === "undefined") return null;
+  return el("div", { class: "callout" }, [
+    el("p", {}, [
+      el("strong", {}, "💡 Tu ne sais pas à quelles aides tu as droit ? "),
+      "Le simulateur officiel de l'État en estime plus de 50 en une seule fois, en quelques minutes.",
+    ]),
+    el("a", { class: "btn btn-ghost", href: AIDES_SIMULATOR.url, target: "_blank", rel: "noopener" }, `${AIDES_SIMULATOR.label} ↗`),
+  ]);
+}
+
+function supportLineItem(line) {
+  const actions = [];
+  if (line.phone) {
+    actions.push(el("a", { class: "btn btn-primary btn-small", href: "tel:" + line.phone.replace(/\s/g, "") }, `📞 ${line.phone}`));
+  }
+  if (line.chat) {
+    actions.push(el("a", { class: "btn btn-ghost btn-small", href: line.chat.url, target: "_blank", rel: "noopener" }, `💬 ${line.chat.label} ↗`));
+  }
+  return el("li", { class: "support-line" }, [
+    el("p", { class: "support-line-name" }, [
+      el("strong", {}, line.name),
+      line.hours ? el("span", { class: "support-hours" }, ` · ${line.hours}`) : null,
+    ]),
+    el("p", { class: "support-line-desc" }, line.description),
+    el("div", { class: "support-actions" }, actions),
+  ]);
+}
+
+// Encart affiché en haut des résultats quand le questionnaire fait ressortir
+// un besoin d'écoute, des violences, du harcèlement... (voir js/soutien.js).
+function supportBox(themeIds) {
+  if (typeof SUPPORT_LINES === "undefined") return null;
+  if (!themeIds.some((t) => SUPPORT_TRIGGER_THEMES.includes(t))) return null;
+  const lines = SUPPORT_LINES.filter((l) => l.themeIds.some((t) => themeIds.includes(t)));
+  if (!lines.length) return null;
+  return el("section", { class: "support-box", "aria-labelledby": "support-title" }, [
+    el("h2", { id: "support-title" }, "💬 Besoin de parler à quelqu'un maintenant ?"),
+    el(
+      "p",
+      {},
+      "Ces lignes sont confidentielles et tenues par des personnes formées à l'écoute. Tu peux appeler ou écrire même si tu ne sais pas trop quoi dire."
+    ),
+    el("ul", { class: "support-lines" }, lines.map(supportLineItem)),
+    el("p", { class: "support-emergency" }, [
+      "En danger immédiat : appelle le ",
+      el("a", { href: "tel:112" }, "112"),
+      " ou envoie un SMS au ",
+      el("a", { href: "sms:114" }, "114"),
+      ".",
+    ]),
+  ]);
+}
+
+// Page #/ecoute : toutes les lignes d'écoute, accessibles sans passer par le
+// questionnaire (quelqu'un qui va mal doit trouver de l'aide en un clic).
+function renderEcoute() {
+  const wrap = document.getElementById("ecoute-content");
+  if (!wrap || wrap.childElementCount || typeof SUPPORT_LINES === "undefined") return;
+  const groups = [
+    { title: "Pour parler de ce qui ne va pas", themes: ["sante-mentale", "ecoute", "vie-sociale"] },
+    { title: "Violences, harcèlement", themes: ["violences", "numerique"] },
+    { title: "Identité, orientation", themes: ["genre-orientation"] },
+    { title: "Alcool, drogues, écrans", themes: ["addictions"] },
+  ];
+  const shown = new Set();
+  groups.forEach((g) => {
+    const lines = SUPPORT_LINES.filter((l) => !shown.has(l.id) && l.themeIds.some((t) => g.themes.includes(t)));
+    if (!lines.length) return;
+    lines.forEach((l) => shown.add(l.id));
+    wrap.appendChild(el("h2", { class: "ecoute-group-title" }, g.title));
+    wrap.appendChild(el("ul", { class: "support-lines" }, lines.map(supportLineItem)));
+  });
+  wrap.appendChild(assoContactCard());
+}
+
+function assoContactCard() {
+  const discord = typeof ASSO_CONTACT !== "undefined" ? ASSO_CONTACT.discordUrl : "https://discord.2gether-asso.fr";
+  return el("section", { class: "contact-card" }, [
+    el("h2", {}, "🤝 Envie d'en parler avec quelqu'un de 2GETHER ?"),
+    el(
+      "p",
+      {},
+      "Les référent·es de l'association peuvent t'aider à t'y retrouver, t'orienter vers la bonne structure ou t'aider à préparer une démarche. Écris-leur sur le Discord de l'asso."
+    ),
+    el("a", { class: "btn btn-primary", href: discord, target: "_blank", rel: "noopener" }, "Contacter un·e référent·e sur Discord ↗"),
+    el("p", { class: "hint" }, "Les référent·es sont bénévoles : ce n'est pas un service d'urgence. En cas de danger, appelle le 112."),
+  ]);
 }
 
 // ---------- Navigation entre vues ----------
 function showView(id) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === id));
-  document.querySelectorAll(".nav-btn").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === id));
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    const isCurrent = btn.dataset.view === id;
+    btn.classList.toggle("active", isCurrent);
+    if (isCurrent) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
+  });
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+
+  // Annonce le changement de vue aux lecteurs d'écran en plaçant le focus sur
+  // son titre (sans que le titre apparaisse dans l'ordre de tabulation).
+  const view = document.getElementById(id);
+  const heading = view && view.querySelector("h1, h2");
+  if (heading) {
+    heading.setAttribute("tabindex", "-1");
+    heading.focus({ preventScroll: true });
+  }
+}
+
+// ---------- Navigation par adresse (#/...) ----------
+// Chaque écran a sa propre adresse : le bouton « Retour » du navigateur ramène
+// à l'écran précédent (au lieu de quitter le site), et une démarche peut être
+// partagée par lien direct (#/demarches/<id>).
+// Les réponses au questionnaire ne sont JAMAIS mises dans l'adresse : elle reste
+// dans l'historique du navigateur, ce serait une trace sur un appareil partagé.
+function navigate(hash, { replace = false } = {}) {
+  if (replace) {
+    history.replaceState(null, "", hash);
+    route();
+  } else if (location.hash === hash) {
+    route();
+  } else {
+    location.hash = hash; // déclenche "hashchange" → route()
+  }
+}
+
+function leaveDemarcheFocus() {
+  if (!state.demarcheFocusId) return;
+  state.demarcheFocusId = null;
+  history.replaceState(null, "", "#/demarches");
+}
+
+function route() {
+  const [page = "", param] = location.hash
+    .replace(/^#\/?/, "")
+    .split("/")
+    .filter(Boolean)
+    .map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch (err) {
+        return part;
+      }
+    });
+
+  switch (page) {
+    case "":
+      showView("view-intro");
+      return;
+
+    case "quiz": {
+      const n = parseInt(param, 10);
+      if (!state.quizStarted) {
+        // Arrivée directe (lien, rechargement) : on repart de la 1re question.
+        startQuizState();
+        if (n !== 1) return navigate("#/quiz/1", { replace: true });
+      }
+      if (!(n >= 1 && n <= QUESTIONS.length)) return navigate("#/quiz/1", { replace: true });
+      state.currentQuestion = n - 1;
+      renderQuiz();
+      showView("view-quiz");
+      return;
+    }
+
+    case "resultats":
+      if (!state.quizDone) return navigate("#/", { replace: true });
+      document.getElementById("quiz-progress-bar").style.width = "100%";
+      renderResults();
+      showView("view-results");
+      return;
+
+    case "ressources":
+      renderBrowse();
+      showView("view-browse");
+      return;
+
+    case "demarches":
+      if (param && !DEMARCHES.some((d) => d.id === param)) return navigate("#/demarches", { replace: true });
+      state.demarcheFocusId = param || null;
+      renderDemarches();
+      showView("view-demarches");
+      return;
+
+    case "assistant": {
+      const config = WIZARD_REGISTRY[param];
+      const demarche = config && DEMARCHES.find((d) => d.wizard === param);
+      if (!demarche) return navigate("#/demarches", { replace: true });
+      const alreadyOpen = wizardState.wizard === config && document.getElementById("view-cerfa-wizard").classList.contains("active");
+      if (!alreadyOpen) startWizard(config, demarche);
+      showView("view-cerfa-wizard");
+      return;
+    }
+
+    case "mentions-legales":
+      showView("view-legal");
+      return;
+
+    case "ecoute":
+      renderEcoute();
+      showView("view-ecoute");
+      return;
+
+    default:
+      navigate("#/", { replace: true });
+  }
 }
 
 // ---------- Quiz ----------
@@ -548,7 +976,15 @@ function resetQuiz() {
   state.currentQuestion = 0;
 }
 
-function renderQuiz() {
+function startQuizState() {
+  resetQuiz();
+  state.quizStarted = true;
+  state.quizDone = false;
+}
+
+// focusIndex : option à re-focaliser après un clic, pour que la navigation au
+// clavier / lecteur d'écran ne reparte pas du haut de la page à chaque réponse.
+function renderQuiz(focusIndex) {
   const container = document.getElementById("quiz-question");
   container.innerHTML = "";
 
@@ -570,14 +1006,24 @@ function renderQuiz() {
         type: "button",
         class: "option-btn" + (isActive ? " active" : ""),
         "aria-pressed": String(isActive),
+        "data-option-index": String(i),
         onclick: () => {
           if (!state.quizAnswers[q.id]) state.quizAnswers[q.id] = new Set();
           const set = state.quizAnswers[q.id];
-          set.has(i) ? set.delete(i) : set.add(i);
-          renderQuiz();
+          if (set.has(i)) {
+            set.delete(i);
+          } else {
+            // Question à choix unique, ou réponse "rien de tout ça" (aucune
+            // thématique) : elle exclut les autres réponses, et inversement.
+            const isNeutral = !(opt.themeIds || []).length;
+            if (q.single || isNeutral) set.clear();
+            else q.options.forEach((o, j) => !(o.themeIds || []).length && set.delete(j));
+            set.add(i);
+          }
+          renderQuiz(i);
         },
       },
-      opt.label
+      [el("span", { class: "option-check", "aria-hidden": "true" }, isActive ? "✓" : ""), opt.label]
     );
     optsWrap.appendChild(btn);
   });
@@ -586,7 +1032,13 @@ function renderQuiz() {
   document.getElementById("quiz-back").disabled = state.currentQuestion === 0;
   const isLast = state.currentQuestion === QUESTIONS.length - 1;
   const nextBtn = document.getElementById("quiz-next");
-  nextBtn.textContent = isLast ? "Voir mes résultats" : "Suivant";
+  // Rien de coché : on peut passer la question, c'est dit explicitement.
+  nextBtn.textContent = isLast ? "Voir mes résultats" : selected.size ? "Suivant" : "Passer cette question";
+
+  if (typeof focusIndex === "number") {
+    const toFocus = optsWrap.querySelector(`[data-option-index="${focusIndex}"]`);
+    if (toFocus) toFocus.focus();
+  }
 }
 
 function computeThemeScores() {
@@ -610,6 +1062,20 @@ function renderResults() {
   wrap.innerHTML = "";
 
   const ranked = computeThemeScores();
+  const rankedIds = ranked.map((r) => r.id);
+
+  const support = supportBox(rankedIds);
+  if (support) wrap.appendChild(support);
+
+  if (state.loadError) {
+    wrap.appendChild(
+      el(
+        "p",
+        { class: "banner banner-error" },
+        "Les ressources n'ont pas pu être chargées (problème de connexion ?). Les démarches liées restent affichées ci-dessous ; recharge la page pour réessayer."
+      )
+    );
+  }
 
   if (!ranked.length) {
     wrap.appendChild(
@@ -619,15 +1085,43 @@ function renderResults() {
       ])
     );
     renderResourceList(wrap, state.resources);
+    wrap.appendChild(assoContactCard());
     return;
   }
+
+  // Sommaire : un bouton par thématique trouvée, qui fait défiler jusqu'à la
+  // section (pas d'ancre "#..." : l'adresse sert déjà à la navigation).
+  const summary = el("nav", { class: "results-summary", "aria-label": "Thématiques trouvées" }, [
+    el("p", {}, `${ranked.length} thématique${ranked.length > 1 ? "s" : ""} pour toi :`),
+  ]);
+  const summaryRow = el("div", { class: "chip-row chip-row-wrap" });
+  summary.appendChild(summaryRow);
+  wrap.appendChild(summary);
 
   ranked.forEach(({ id }) => {
     const theme = themeById(id);
     if (!theme) return;
     const matches = state.resources.filter((r) => r.themeIds.includes(id));
+    const sectionId = `results-${id}`;
+    summaryRow.appendChild(
+      el(
+        "button",
+        {
+          type: "button",
+          class: "filter-chip",
+          onclick: () => {
+            const target = document.getElementById(sectionId);
+            target.scrollIntoView({ behavior: "smooth", block: "start" });
+            const heading = target.querySelector("h2");
+            heading.setAttribute("tabindex", "-1");
+            heading.focus({ preventScroll: true });
+          },
+        },
+        `${theme.icon} ${theme.label}`
+      )
+    );
 
-    const section = el("section", { class: "results-theme" }, [
+    const section = el("section", { class: "results-theme", id: sectionId }, [
       el("h2", {}, `${theme.icon} ${theme.label}`),
     ]);
 
@@ -635,13 +1129,16 @@ function renderResults() {
       const list = el("div", { class: "resource-list" });
       matches.forEach((r) => list.appendChild(resourceCard(r)));
       section.appendChild(list);
-    } else {
+    } else if (!state.loadError) {
       section.appendChild(
-        el(
-          "p",
-          { class: "empty-state" },
-          "Aucune ressource enregistrée pour cette thématique pour le moment. Contacte un référent 2GETHER pour en savoir plus."
-        )
+        el("p", { class: "empty-state" }, [
+          "Aucune ressource enregistrée pour cette thématique pour le moment. ",
+          el(
+            "a",
+            { href: typeof ASSO_CONTACT !== "undefined" ? ASSO_CONTACT.discordUrl : "#", target: "_blank", rel: "noopener" },
+            "Demande à un·e référent·e 2GETHER ↗"
+          ),
+        ])
       );
     }
 
@@ -659,6 +1156,12 @@ function renderResults() {
 
     wrap.appendChild(section);
   });
+
+  if (rankedIds.some((id) => ["aide-financiere", "logement", "droits", "emploi"].includes(id))) {
+    const sim = simulatorCallout();
+    if (sim) wrap.appendChild(sim);
+  }
+  wrap.appendChild(assoContactCard());
 }
 
 // ---------- Parcours libre ----------
@@ -670,6 +1173,34 @@ function renderResourceList(container, resources) {
   const list = el("div", { class: "resource-list" });
   resources.forEach((r) => list.appendChild(resourceCard(r)));
   container.appendChild(list);
+}
+
+// Rangée de thématiques : une seule ligne qui défile horizontalement sur mobile
+// (au lieu d'un écran entier de puces avant le premier résultat), avec une puce
+// « Tout » pour tout réafficher d'un coup.
+function renderThemeFilterRow(container, activeSet, onChange) {
+  const row = el("div", { class: "chip-row", role: "group", "aria-label": "Filtrer par thématique" });
+  row.appendChild(
+    el(
+      "button",
+      {
+        type: "button",
+        class: "filter-chip" + (activeSet.size ? "" : " active"),
+        "aria-pressed": String(!activeSet.size),
+        onclick: () => {
+          activeSet.clear();
+          onChange();
+        },
+      },
+      "Tout"
+    )
+  );
+  renderFilterChipGroup(row, THEMES, activeSet, (t) => `${t.icon} ${t.label}`, (t) => t.id, onChange);
+  container.appendChild(row);
+}
+
+function resultCount(n, singular, plural) {
+  return el("p", { class: "result-count", role: "status" }, `${n} ${n > 1 ? plural : singular}`);
 }
 
 // Groupe de puces à cocher/décocher générique (thématiques, public, zone...).
@@ -698,7 +1229,7 @@ function renderFilterChipGroup(container, items, activeSet, getLabel, getKey, on
 function renderBrowse() {
   const filterWrap = document.getElementById("browse-filters");
   filterWrap.innerHTML = "";
-  renderFilterChipGroup(filterWrap, THEMES, state.browseActiveThemes, (t) => `${t.icon} ${t.label}`, (t) => t.id, renderBrowse);
+  renderThemeFilterRow(filterWrap, state.browseActiveThemes, renderBrowse);
 
   // Tags trop longs (>42 caractères) exclus des puces : une description entière
   // n'est pas une catégorie réutilisable, elle reste néanmoins cherchable via la
@@ -762,14 +1293,45 @@ function renderBrowse() {
 
   const results = document.getElementById("browse-results");
   results.innerHTML = "";
+  if (state.resources.length) results.appendChild(resultCount(filtered.length, "ressource", "ressources"));
   renderResourceList(results, filtered);
 }
 
 // ---------- Démarches administratives ----------
 function renderDemarches() {
+  const sim = document.getElementById("simulator-callout");
+  if (sim && !sim.childElementCount) {
+    const callout = simulatorCallout();
+    if (callout) sim.appendChild(callout);
+  }
+  renderGlossaryList();
+
   const filterWrap = document.getElementById("demarches-filters");
   filterWrap.innerHTML = "";
-  renderFilterChipGroup(filterWrap, THEMES, state.demarchesActiveThemes, (t) => `${t.icon} ${t.label}`, (t) => t.id, renderDemarches);
+  renderThemeFilterRow(filterWrap, state.demarchesActiveThemes, () => {
+    leaveDemarcheFocus();
+    renderDemarches();
+  });
+
+  const results = document.getElementById("demarches-results");
+  results.innerHTML = "";
+  // Lien direct vers une fiche : elle passe en premier, sans filtres au-dessus.
+  document.getElementById("view-demarches").classList.toggle("is-focus", !!state.demarcheFocusId);
+
+  // Fiche ouverte par un lien direct (#/demarches/<id>) : on n'affiche qu'elle.
+  if (state.demarcheFocusId) {
+    const focused = DEMARCHES.find((d) => d.id === state.demarcheFocusId);
+    results.appendChild(
+      el("div", { class: "focus-banner" }, [
+        el("p", {}, "Tu regardes une seule démarche."),
+        el("button", { type: "button", class: "btn btn-ghost btn-small", "data-route": "#/demarches" }, "Voir toutes les démarches"),
+      ])
+    );
+    const list = el("div", { class: "resource-list" });
+    list.appendChild(demarcheCard(focused, { expanded: true }));
+    results.appendChild(list);
+    return;
+  }
 
   let filtered = DEMARCHES;
   if (state.demarchesActiveThemes.size) {
@@ -777,11 +1339,10 @@ function renderDemarches() {
   }
   if (state.demarchesSearch.trim()) {
     const q = normalize(state.demarchesSearch);
-    filtered = filtered.filter((d) => normalize(d.title + " " + d.summary).includes(q));
+    filtered = filtered.filter((d) => normalize(d.title + " " + d.summary + " " + (d.tips || "")).includes(q));
   }
 
-  const results = document.getElementById("demarches-results");
-  results.innerHTML = "";
+  results.appendChild(resultCount(filtered.length, "démarche", "démarches"));
   if (!filtered.length) {
     results.appendChild(el("p", { class: "empty-state" }, "Aucune démarche ne correspond à ce filtre."));
     return;
@@ -794,11 +1355,39 @@ function renderDemarches() {
 // ---------- Initialisation ----------
 // Fonctionne indépendamment du chargement des ressources (réseau lent/absent
 // ne doit jamais empêcher de quitter le site rapidement).
+// Efface tout ce que le site a stocké sur l'appareil (checklists, progression
+// des assistants Cerfa : nom, adresse, situation de santé...).
+function clearLocalData() {
+  try {
+    [CHECKLIST_STORAGE_KEY, WIZARD_PROGRESS_KEY].forEach((k) => localStorage.removeItem(k));
+  } catch (err) {
+    // Stockage indisponible : rien n'a donc été enregistré.
+  }
+  state.checklist = {};
+}
+
 function setupSafetyControls() {
-  const quickExit = () => window.location.replace("https://www.google.com");
+  // Ne laisse aucune trace sur un appareil partagé : les données locales sont
+  // effacées avant de quitter.
+  const quickExit = () => {
+    clearLocalData();
+    window.location.replace("https://www.google.com");
+  };
   document.getElementById("quick-exit").addEventListener("click", quickExit);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") quickExit();
+    if (e.key !== "Escape") return;
+    // Échap sert aussi à vider un champ de recherche ou à fermer une saisie :
+    // on ne quitte pas le site quand la personne est en train d'écrire.
+    const t = e.target;
+    const isTyping = t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+    if (!isTyping) quickExit();
+  });
+
+  document.getElementById("clear-data").addEventListener("click", () => {
+    if (!window.confirm("Effacer de cet appareil ta checklist de documents et les réponses enregistrées dans les assistants ?")) return;
+    clearLocalData();
+    wizardState.answers = {};
+    window.alert("C'est fait : plus rien n'est enregistré sur cet appareil.");
   });
 }
 
@@ -806,6 +1395,12 @@ async function init() {
   setupSafetyControls();
   document.getElementById("app-year").textContent = new Date().getFullYear();
   state.checklist = loadChecklist();
+
+  // Les boutons sont branchés AVANT le chargement du Google Sheet : sur une
+  // connexion lente, le questionnaire et les démarches restent utilisables.
+  setupNavigation();
+  window.addEventListener("hashchange", route);
+  route();
 
   try {
     state.resources = await loadResources();
@@ -822,73 +1417,50 @@ async function init() {
     document.getElementById("global-empty").hidden = false;
   }
 
-  document.getElementById("start-quiz").addEventListener("click", () => {
-    resetQuiz();
-    renderQuiz();
-    showView("view-quiz");
+  // Rafraîchit la vue si la personne y est arrivée pendant le chargement.
+  const active = document.querySelector(".view.active");
+  if (active && active.id === "view-browse") renderBrowse();
+  if (active && active.id === "view-results") renderResults();
+}
+
+function setupNavigation() {
+  // Tout élément portant data-route="#/..." navigue vers cet écran.
+  document.addEventListener("click", (e) => {
+    const target = e.target.closest("[data-route]");
+    if (!target) return;
+    e.preventDefault();
+    navigate(target.dataset.route);
   });
 
-  document.getElementById("go-browse-from-intro").addEventListener("click", () => {
-    renderBrowse();
-    showView("view-browse");
-  });
-
-  document.getElementById("go-demarches-from-intro").addEventListener("click", () => {
-    renderDemarches();
-    showView("view-demarches");
-  });
-
-  document.querySelectorAll(".nav-btn").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      const target = btn.dataset.view;
-      if (target === "view-browse") renderBrowse();
-      if (target === "view-demarches") renderDemarches();
-      showView(target);
-    })
-  );
+  const startQuiz = () => {
+    startQuizState();
+    navigate("#/quiz/1");
+  };
+  document.getElementById("start-quiz").addEventListener("click", startQuiz);
+  document.getElementById("retake-quiz").addEventListener("click", startQuiz);
 
   document.getElementById("quiz-back").addEventListener("click", () => {
-    if (state.currentQuestion > 0) {
-      state.currentQuestion--;
-      renderQuiz();
-    }
+    if (state.currentQuestion > 0) navigate(`#/quiz/${state.currentQuestion}`);
   });
 
   document.getElementById("quiz-next").addEventListener("click", () => {
     if (state.currentQuestion < QUESTIONS.length - 1) {
-      state.currentQuestion++;
-      renderQuiz();
+      navigate(`#/quiz/${state.currentQuestion + 2}`);
     } else {
-      document.getElementById("quiz-progress-bar").style.width = "100%";
-      renderResults();
-      showView("view-results");
+      state.quizDone = true;
+      navigate("#/resultats");
     }
   });
 
-  document.getElementById("retake-quiz").addEventListener("click", () => {
-    resetQuiz();
-    renderQuiz();
-    showView("view-quiz");
-  });
-
-  document.getElementById("go-browse-from-results").addEventListener("click", () => {
-    renderBrowse();
-    showView("view-browse");
-  });
-
-  document.querySelectorAll(".back-to-intro").forEach((btn) =>
-    btn.addEventListener("click", () => showView("view-intro"))
-  );
-
   document.getElementById("wizard-quit").addEventListener("click", () => {
-    const hasAnswers = wizardState.wizard && Object.keys(wizardState.answers).length > 0;
+    const hasAnswers = wizardState.wizard && wizardState.persist && Object.keys(wizardState.answers).length > 0;
     if (hasAnswers) {
       const leave = window.confirm(
         "Quitter l'assistant ? Ta progression est sauvegardée sur cet appareil, tu pourras reprendre plus tard."
       );
       if (!leave) return;
     }
-    showView("view-intro");
+    navigate(wizardState.demarche ? `#/demarches/${wizardState.demarche.id}` : "#/demarches");
   });
 
   document.getElementById("wizard-back").addEventListener("click", () => {
@@ -912,8 +1484,26 @@ async function init() {
 
   document.getElementById("demarches-search").addEventListener("input", (e) => {
     state.demarchesSearch = e.target.value;
+    leaveDemarcheFocus();
     renderDemarches();
   });
+
+  // Impression (résultats, ou une seule checklist via printElement).
+  document.querySelectorAll(".js-print-page").forEach((btn) => btn.addEventListener("click", () => window.print()));
+  window.addEventListener("beforeprint", () => {
+    const dateEl = document.getElementById("print-date");
+    if (dateEl) dateEl.textContent = new Date().toLocaleDateString("fr-FR");
+    // Les descriptifs repliés sont imprimés en entier.
+    document.querySelectorAll(".descriptif.collapsed").forEach((d) => d.classList.add("print-expanded"));
+  });
+  window.addEventListener("afterprint", () => {
+    document.querySelectorAll(".print-expanded").forEach((d) => d.classList.remove("print-expanded"));
+  });
+
+  // Le lien Discord de l'asso est centralisé dans js/soutien.js.
+  if (typeof ASSO_CONTACT !== "undefined") {
+    document.querySelectorAll(".js-asso-discord").forEach((a) => (a.href = ASSO_CONTACT.discordUrl));
+  }
 }
 
 document.addEventListener("DOMContentLoaded", init);

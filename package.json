@@ -3,10 +3,12 @@
   "private": true,
   "description": "Outillage de vérification (CI) pour le site 2GETHER — le site lui-même ne nécessite aucun build.",
   "scripts": {
+    "test": "node --test \"tests/*.test.js\"",
     "validate:cerfa": "node scripts/validate-cerfa-fields.js",
     "check:links": "node scripts/check-links.js"
   },
   "devDependencies": {
+    "jsdom": "^26.1.0",
     "pdf-lib": "^1.17.1"
   }
 }

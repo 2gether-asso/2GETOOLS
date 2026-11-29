@@ -4,6 +4,8 @@
 
 const wizardState = {
   wizard: null,
+  demarche: null, // fiche démarche d'origine (lien vers le formulaire officiel)
+  persist: true, // passe à false une fois le PDF généré (plus rien n'est sauvegardé)
   currentStep: 0,
   answers: {}, // { fieldId: string | Set<string> }
 };
@@ -45,7 +47,7 @@ function loadWizardProgressStore() {
 }
 
 function saveWizardProgress() {
-  if (!wizardState.wizard) return;
+  if (!wizardState.wizard || !wizardState.persist) return;
   try {
     const store = loadWizardProgressStore();
     const serializable = {};
@@ -108,9 +110,15 @@ function renderWizardField(field) {
   if (field.hint) wrap.appendChild(el("p", { class: "hint" }, field.hint));
 
   if (field.type === "text") {
-    const input = el("input", { type: "text", id: inputId, class: "wizard-input" });
+    // maxLength : longueur maximale du champ PDF (au-delà, pdf-lib refuse le texte
+    // et le champ resterait vide). numeric : chiffres uniquement.
+    const attrs = { type: "text", id: inputId, class: "wizard-input" };
+    if (field.maxLength) attrs.maxlength = String(field.maxLength);
+    if (field.numeric) attrs.inputmode = "numeric";
+    const input = el("input", attrs);
     input.value = wizardState.answers[field.id] || "";
     input.addEventListener("input", (e) => {
+      if (field.numeric) e.target.value = e.target.value.replace(/\D/g, "");
       wizardState.answers[field.id] = e.target.value;
       updateWizardNextButton();
     });
@@ -171,9 +179,10 @@ function renderWizardField(field) {
             type: "button",
             class: "option-btn" + (isActive ? " active" : ""),
             "aria-pressed": String(isActive),
+            "data-focus-key": `${field.id}::${opt.value}`,
             onclick: () => {
               wizardState.answers[field.id] = opt.value;
-              renderWizardStep();
+              renderWizardStep(`${field.id}::${opt.value}`);
             },
           },
           opt.label
@@ -195,9 +204,10 @@ function renderWizardField(field) {
             type: "button",
             class: "option-btn" + (isActive ? " active" : ""),
             "aria-pressed": String(isActive),
+            "data-focus-key": `${field.id}::${opt.value}`,
             onclick: () => {
               selected.has(opt.value) ? selected.delete(opt.value) : selected.add(opt.value);
-              renderWizardStep();
+              renderWizardStep(`${field.id}::${opt.value}`);
             },
           },
           opt.label
@@ -218,7 +228,8 @@ function wizardStepIsValid(step) {
   });
 }
 
-function renderWizardStep() {
+// focusKey : bouton à re-focaliser après un clic (accessibilité clavier).
+function renderWizardStep(focusKey) {
   const wizard = wizardState.wizard;
   const isReview = wizardState.currentStep === wizard.steps.length;
   const container = document.getElementById("wizard-content");
@@ -250,6 +261,12 @@ function renderWizardStep() {
           try {
             await generateWizardPdf(wizard);
             genBtn.textContent = "PDF téléchargé ✓";
+            // Données personnelles (identité, adresse, santé...) : une fois le PDF
+            // obtenu, on ne les garde plus sur l'appareil. Elles restent en mémoire
+            // le temps de la visite pour pouvoir re-générer le PDF si besoin.
+            wizardState.persist = false;
+            clearWizardProgress(wizard.id);
+            savedNote.hidden = false;
           } catch (err) {
             console.error(err);
             genBtn.textContent = "Générer mon PDF rempli";
@@ -261,6 +278,12 @@ function renderWizardStep() {
       "Générer mon PDF rempli"
     );
     container.appendChild(genBtn);
+    const savedNote = el(
+      "p",
+      { class: "hint", hidden: "" },
+      "Tes réponses ont été effacées de cet appareil. Pense à bien enregistrer le PDF téléchargé."
+    );
+    container.appendChild(savedNote);
     document.getElementById("wizard-error").hidden = true;
   } else {
     const step = wizard.steps[wizardState.currentStep];
@@ -279,10 +302,23 @@ function renderWizardStep() {
   }
 
   saveWizardProgress();
+
+  if (focusKey) {
+    const toFocus = [...container.querySelectorAll("[data-focus-key]")].find((b) => b.dataset.focusKey === focusKey);
+    if (toFocus) toFocus.focus();
+  }
 }
 
-function startWizard(wizard) {
+function startWizard(wizard, demarche) {
   wizardState.wizard = wizard;
+  wizardState.demarche = demarche || null;
+  wizardState.persist = true;
+
+  // Lien de secours vers le formulaire officiel, affiché si la génération échoue.
+  const fallback = document.getElementById("wizard-error-link");
+  const link = demarche && demarche.officialLink;
+  fallback.hidden = !link;
+  if (link) fallback.href = link.url;
   ensurePdfLibLoaded().catch(() => {}); // démarre le chargement en tâche de fond, erreur gérée au moment de générer
 
   const saved = loadWizardProgressStore()[wizard.id];
@@ -309,7 +345,7 @@ function pad2(v) {
 
 async function generateWizardPdf(wizard) {
   await ensurePdfLibLoaded();
-  const { PDFDocument } = window.PDFLib;
+  const { PDFDocument, PDFName } = window.PDFLib;
   const bytes = await fetch(wizard.cerfaFile).then((r) => {
     if (!r.ok) throw new Error("Impossible de charger le PDF officiel (" + r.status + ")");
     return r.arrayBuffer();
@@ -320,15 +356,30 @@ async function generateWizardPdf(wizard) {
   const setText = (fieldName, value) => {
     if (!value) return;
     try {
-      form.getTextField(fieldName).setText(String(value));
+      const textField = form.getTextField(fieldName);
+      // Filet de sécurité : un texte trop long serait refusé en bloc par pdf-lib.
+      const max = textField.getMaxLength();
+      const text = String(value);
+      textField.setText(max ? text.slice(0, max) : text);
     } catch (err) {
       console.warn("Champ PDF introuvable (texte) :", fieldName, err.message);
     }
   };
-  const check = (fieldName) => {
+  // state : valeur précise à cocher quand un même nom de champ regroupe
+  // plusieurs cases visibles (ex: RSA1 "/OUI" ou "/NON", voir pdfState).
+  const check = (fieldName, state) => {
     if (!fieldName) return;
     try {
-      form.getCheckBox(fieldName).check();
+      const box = form.getCheckBox(fieldName);
+      if (!state) {
+        box.check();
+        return;
+      }
+      box.acroField.dict.set(PDFName.of("V"), PDFName.of(state));
+      box.acroField.getWidgets().forEach((w) => {
+        const on = w.getOnValue();
+        w.setAppearanceState(on && on.decodeText() === state ? on : PDFName.of("Off"));
+      });
     } catch (err) {
       console.warn("Champ PDF introuvable (case) :", fieldName, err.message);
     }
@@ -354,11 +405,11 @@ async function generateWizardPdf(wizard) {
         });
       } else if (field.type === "single-choice") {
         const opt = field.options.find((o) => o.value === value);
-        if (opt && opt.pdf) check(opt.pdf);
+        if (opt && opt.pdf) check(opt.pdf, opt.pdfState);
       } else if (field.type === "multi-choice") {
         const selected = value || new Set();
         field.options.forEach((opt) => {
-          if (selected.has(opt.value) && opt.pdf) check(opt.pdf);
+          if (selected.has(opt.value) && opt.pdf) check(opt.pdf, opt.pdfState);
         });
       }
     });
@@ -384,5 +435,7 @@ async function generateWizardPdf(wizard) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Safari/iOS lancent le téléchargement de façon asynchrone : révoquer l'URL
+  // tout de suite peut faire échouer le téléchargement.
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }

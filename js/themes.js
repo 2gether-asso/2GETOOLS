@@ -136,6 +136,7 @@ const QUESTIONS = [
     id: "q5",
     text: "As-tu une consommation (alcool, drogues, écrans...) qui t'inquiète ?",
     hint: "Une seule réponse.",
+    single: true,
     options: [
       { label: "Oui, ça m'inquiète", themeIds: ["addictions"] },
       { label: "Non, pas particulièrement", themeIds: [] },
